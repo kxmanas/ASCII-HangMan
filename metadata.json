@@ -1,0 +1,6 @@
+{
+  "name": "ASCII Hangman",
+  "description": "A black-and-white ASCII art Hangman game with trivia questions, a falling-man visual attempt meter, and downloadable basic C and C++ source code.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
