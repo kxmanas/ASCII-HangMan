@@ -11,6 +11,7 @@ export interface HangmanQuestion {
   answer: string;
   hint: string;
   isCustom?: boolean;
+  source?: 'built-in' | 'online' | 'custom';
 }
 
 export const QUESTION_CATEGORIES: QuestionCategory[] = [

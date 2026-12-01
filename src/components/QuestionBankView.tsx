@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Play, Trash2 } from 'lucide-react';
+import { Globe, Loader2, Plus, Play, Trash2 } from 'lucide-react';
 import {
   HangmanQuestion,
   QUESTION_CATEGORIES,
@@ -9,6 +9,10 @@ import {
 interface QuestionBankViewProps {
   questions: HangmanQuestion[];
   paperMode: boolean;
+  isFetchingOnline: boolean;
+  onlineError: string | null;
+  onlineCount: number;
+  onFetchOnline: (topic: 'All' | QuestionCategory) => void;
   onAddQuestion: (q: Omit<HangmanQuestion, 'id' | 'isCustom'>) => void;
   onDeleteQuestion: (id: string) => void;
   onPlayQuestion: (question: HangmanQuestion) => void;
@@ -17,6 +21,10 @@ interface QuestionBankViewProps {
 export default function QuestionBankView({
   questions,
   paperMode,
+  isFetchingOnline,
+  onlineError,
+  onlineCount,
+  onFetchOnline,
   onAddQuestion,
   onDeleteQuestion,
   onPlayQuestion,
@@ -167,13 +175,41 @@ export default function QuestionBankView({
 
       {/* Browse & Launch Questions */}
       <section className={`lg:col-span-8 border ${panelClass}`}>
-        <div className={`p-5 sm:p-6 border-b ${dividerClass} flex flex-col sm:flex-row sm:items-center justify-between gap-4`}>
-          <div>
-            <h2 className="text-lg font-bold tracking-tight">Question Bank</h2>
-            <p className={`text-xs mt-1 tabular-nums ${mutedClass}`}>
-              Showing {filteredQuestions.length} of {questions.length} questions
-            </p>
+        <div className={`p-5 sm:p-6 border-b ${dividerClass} space-y-4`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold tracking-tight">Question Bank</h2>
+              <p className={`text-xs mt-1 tabular-nums ${mutedClass}`}>
+                Showing {filteredQuestions.length} of {questions.length} questions
+                {onlineCount > 0 ? ` · ${onlineCount} loaded from internet` : ''}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={isFetchingOnline}
+              onClick={() => onFetchOnline(selectedCategory)}
+              className={`inline-flex items-center justify-center gap-2 px-4 h-9 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 disabled:cursor-wait ${primaryBtnClass}`}
+            >
+              {isFetchingOnline ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  <span>Fetching Online...</span>
+                </>
+              ) : (
+                <>
+                  <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Fetch More Online</span>
+                </>
+              )}
+            </button>
           </div>
+
+          {onlineError && (
+            <p role="alert" className={`text-xs ${mutedClass}`}>
+              {onlineError}
+            </p>
+          )}
 
           {/* Functional Category Filter Tabs */}
           <div className="flex items-center gap-1 flex-wrap">
@@ -218,6 +254,12 @@ export default function QuestionBankView({
                   <span className="font-mono tabular-nums">
                     {item.answer.length} letters
                   </span>
+                  {item.source === 'online' && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>Online</span>
+                    </>
+                  )}
                   {item.isCustom && (
                     <>
                       <span aria-hidden="true">·</span>

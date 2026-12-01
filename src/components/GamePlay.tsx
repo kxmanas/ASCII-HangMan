@@ -122,6 +122,12 @@ export default function GamePlay({
               <span>{question.category}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">{normalizedAnswer.length} letters</span>
+              {question.source === 'online' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Online</span>
+                </>
+              )}
             </div>
 
             {gameState === 'PLAYING' && !hintRevealed && (

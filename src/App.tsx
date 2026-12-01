@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Contrast, Play, Volume2, VolumeX } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Contrast, Globe, Loader2, Play, Volume2, VolumeX, WifiOff } from 'lucide-react';
 import AsciiStage from './components/AsciiStage';
 import GamePlay from './components/GamePlay';
 import QuestionBankView from './components/QuestionBankView';
@@ -15,6 +15,7 @@ import {
   QUESTION_CATEGORIES,
   QuestionCategory,
 } from './data/questions';
+import { fetchOnlineQuestions } from './services/onlineQuestions';
 import {
   playCorrectSound,
   playFallStepSound,
@@ -53,14 +54,95 @@ export default function App() {
   const [played, setPlayed] = useState<number>(0);
   const [streak, setStreak] = useState<number>(0);
 
-  // Interactive preview step on the Title Menu (0 to 6)
+  // Live internet unlimited questions state
+  const [onlineMode, setOnlineMode] = useState<boolean>(true);
+  const [isFetchingOnline, setIsFetchingOnline] = useState<boolean>(false);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const fetchingRef = useRef<boolean>(false);
+  const questionsRef = useRef<HangmanQuestion[]>(questions);
+  questionsRef.current = questions;
+
+  // Interactive preview step on the Title Menu (0 to selectedMaxAttempts)
   const [previewStage, setPreviewStage] = useState<number>(2);
 
+  const onlineCount = useMemo(
+    () => questions.filter((q) => q.source === 'online').length,
+    [questions]
+  );
+
+  const loadMoreOnlineQuestions = useCallback(
+    async (
+      topic: 'All' | QuestionCategory,
+      signal?: AbortSignal
+    ): Promise<HangmanQuestion[]> => {
+      if (fetchingRef.current) return [];
+      fetchingRef.current = true;
+      setIsFetchingOnline(true);
+      setOnlineError(null);
+
+      try {
+        const result = await fetchOnlineQuestions(
+          topic,
+          questionsRef.current,
+          signal
+        );
+        if (signal?.aborted) return [];
+
+        if (result.error) {
+          setOnlineError(result.error);
+          return [];
+        }
+
+        if (result.questions.length > 0) {
+          setQuestions((prev) => {
+            const seenKeys = new Set(
+              prev.map(
+                (q) => `${q.answer.toUpperCase()}::${q.question.trim().toLowerCase()}`
+              )
+            );
+            const fresh = result.questions.filter(
+              (q) =>
+                !seenKeys.has(
+                  `${q.answer.toUpperCase()}::${q.question.trim().toLowerCase()}`
+                )
+            );
+            return fresh.length > 0 ? [...prev, ...fresh] : prev;
+          });
+        }
+        return result.questions;
+      } catch {
+        if (!signal?.aborted) {
+          setOnlineError(
+            'Unable to reach online trivia servers. Playing with local questions.'
+          );
+        }
+        return [];
+      } finally {
+        fetchingRef.current = false;
+        if (!signal?.aborted) {
+          setIsFetchingOnline(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Automatically fetch an initial batch of online questions on startup when Online Mode is active
+  useEffect(() => {
+    if (!onlineMode) return;
+    const controller = new AbortController();
+    void loadMoreOnlineQuestions('All', controller.signal);
+    return () => controller.abort();
+  }, [onlineMode, loadMoreOnlineQuestions]);
+
   const filteredPool = useMemo(() => {
-    if (selectedTopic === 'All') return questions;
-    const matches = questions.filter((q) => q.category === selectedTopic);
-    return matches.length > 0 ? matches : questions;
-  }, [questions, selectedTopic]);
+    const activeBase = onlineMode
+      ? questions
+      : questions.filter((q) => q.source !== 'online');
+    if (selectedTopic === 'All') return activeBase;
+    const matches = activeBase.filter((q) => q.category === selectedTopic);
+    return matches.length > 0 ? matches : activeBase;
+  }, [questions, selectedTopic, onlineMode]);
 
   const currentQuestion = useMemo(() => {
     return (
@@ -90,7 +172,7 @@ export default function App() {
       setRoundDifficulty(nextDifficulty);
       setCurrentQuestionId(target.id);
       setSeenIds((prev) =>
-        prev.includes(target.id) ? prev : [...prev.slice(-18), target.id]
+        prev.includes(target.id) ? prev : [...prev.slice(-200), target.id]
       );
       setGuessedLetters([]);
       setWrongAttempts([]);
@@ -112,12 +194,39 @@ export default function App() {
     setRoundNumber(1);
     setSeenIds([first.id]);
     launchQuestion(first, false, selectedDifficulty);
+    if (onlineMode && onlineCount < 8) {
+      void loadMoreOnlineQuestions(selectedTopic);
+    }
   };
 
-  const handleNewRound = () => {
-    const next = pickNextQuestion(filteredPool, seenIds);
+  const handleNewRound = async () => {
+    const unseen = filteredPool.filter((q) => !seenIds.includes(q.id));
     const shouldIncrement = gameState !== 'TITLE_MENU';
+
+    // If online mode is on and we've run out of unseen questions, fetch fresh ones before advancing
+    if (onlineMode && unseen.length === 0) {
+      const freshlyFetched = await loadMoreOnlineQuestions(selectedTopic);
+      const matchingFresh =
+        selectedTopic === 'All'
+          ? freshlyFetched
+          : freshlyFetched.filter((q) => q.category === selectedTopic);
+      if (matchingFresh.length > 0) {
+        launchQuestion(matchingFresh[0], shouldIncrement, selectedDifficulty);
+        return;
+      }
+      if (freshlyFetched.length > 0) {
+        launchQuestion(freshlyFetched[0], shouldIncrement, selectedDifficulty);
+        return;
+      }
+    }
+
+    const next = pickNextQuestion(filteredPool, seenIds);
     launchQuestion(next, shouldIncrement, selectedDifficulty);
+
+    // Keep streaming fresh online questions in the background when unseen pool gets low
+    if (onlineMode && unseen.length <= 6) {
+      void loadMoreOnlineQuestions(selectedTopic);
+    }
   };
 
   const handleRetryRound = () => {
@@ -268,6 +377,7 @@ export default function App() {
       ...newQ,
       id: `custom-${Date.now()}`,
       isCustom: true,
+      source: 'custom',
     };
     setQuestions((prev) => [created, ...prev]);
   };
@@ -401,7 +511,7 @@ export default function App() {
           className={`pb-4 border-b ${headerBorderClass} flex flex-col sm:flex-row sm:items-center justify-between gap-4`}
         >
           {/* Unboxed Tabular Score Metadata */}
-          <div className={`flex items-center gap-2.5 text-xs sm:text-sm font-mono tabular-nums ${mutedClass}`}>
+          <div className={`flex items-center gap-2.5 text-xs sm:text-sm font-mono tabular-nums flex-wrap ${mutedClass}`}>
             <span>
               Solved:{' '}
               <strong className={paperMode ? 'text-[#0A0A0A]' : 'text-[#FAFAFA]'}>
@@ -422,10 +532,42 @@ export default function App() {
                 {streak}
               </strong>
             </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Questions:{' '}
+              <strong className={paperMode ? 'text-[#0A0A0A]' : 'text-[#FAFAFA]'}>
+                {onlineMode ? `${questions.length}+` : questions.filter((q) => q.source !== 'online').length}
+              </strong>
+            </span>
           </div>
 
-          {/* Workspace Controls (Difficulty, Topic, Sound, Monochrome Polarity) */}
+          {/* Workspace Controls (Online, Difficulty, Topic, Sound, Monochrome Polarity) */}
           <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                setOnlineMode((prev) => !prev);
+                setOnlineError(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 h-8 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                onlineMode ? primaryBtnClass : secondaryBtnClass
+              }`}
+            >
+              {isFetchingOnline ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : onlineMode ? (
+                <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {isFetchingOnline
+                  ? 'Syncing...'
+                  : onlineMode
+                  ? 'Online: Unlimited'
+                  : 'Offline Bank'}
+              </span>
+            </button>
             <label className="inline-flex items-center gap-2 text-xs">
               <span className={mutedClass}>Difficulty</span>
               <select
@@ -691,6 +833,10 @@ export default function App() {
           <QuestionBankView
             questions={questions}
             paperMode={paperMode}
+            isFetchingOnline={isFetchingOnline}
+            onlineError={onlineError}
+            onlineCount={onlineCount}
+            onFetchOnline={(cat) => void loadMoreOnlineQuestions(cat)}
             onAddQuestion={handleAddQuestion}
             onDeleteQuestion={handleDeleteQuestion}
             onPlayQuestion={handlePlaySpecificQuestion}
